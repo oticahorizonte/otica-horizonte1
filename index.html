@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v502</title>
+<title>Ótica Horizonte — Sistema de Gestão v503</title>
 <script src="./js/finance-core.js?v=500"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
 <link href="icon-192.png" rel="shortcut icon" type="image/png"/>
@@ -12210,11 +12210,16 @@ function imprimirRecibo(id) {
     var credHtml = '<div style="font-size:10px;font-weight:700;color:#0d2b4e;text-transform:uppercase;margin-bottom:6px">💳 Crediário Próprio</div>';
     credHtml += '<div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px;color:#16a34a"><span>✅ Entrada ('+v.crediario.entradaPag+'):</span><span style="font-weight:700">'+fmtMoney(v.crediario.entrada)+'</span></div>';
     credHtml += '<div style="font-size:10px;font-weight:700;color:#0d2b4e;margin:6px 0 4px">📅 Parcelas:</div>';
-    v.crediario.parcelas.forEach(function(p, i) {
+    var parcelasRecibo = Array.isArray(v.crediario.parcelas) ? v.crediario.parcelas : [];
+    parcelasRecibo.forEach(function(p, i) {
       credHtml += '<div style="display:flex;justify-content:space-between;font-size:10px;padding:2px 0;border-bottom:1px solid #eef1f8">';
       credHtml += '<span>'+(i+1)+'/'+v.crediario.parcelas.length+' — '+fmtDate(p.data)+'</span>';
       credHtml += '<span style="font-weight:700">'+fmtMoney(p.valor)+'</span></div>';
     });
+    if (parcelasRecibo.some(function(p){ return p.status !== 'Pago'; })) {
+      credHtml += '<div class="no-print" style="margin-top:8px;text-align:right"><button type="button" onclick="mostrarEditorParcelasRecibo(\''+v.id+'\')" style="padding:6px 10px;background:#1e3a5f;color:white;border:0;border-radius:6px;font-size:10px;font-weight:700;cursor:pointer">✏️ Editar parcelas</button></div>';
+      credHtml += '<div id="rec-cred-parcelas-editor" class="no-print" style="display:none;margin-top:10px;padding:10px;background:rgba(255,255,255,.75);border:1px solid #c7d7f0;border-radius:8px"></div>';
+    }
     credBox.innerHTML = credHtml;
   } else if (credBox) {
     credBox.style.display = 'none';
@@ -12242,6 +12247,89 @@ function imprimirRecibo(id) {
   }
 
   openModal('modal-recibo');
+}
+
+function mostrarEditorParcelasRecibo(vendaId) {
+  var vendas = load('vendas');
+  var venda = vendas.find(function(x){ return String(x.id) === String(vendaId); });
+  var editor = document.getElementById('rec-cred-parcelas-editor');
+  if (!venda || !venda.crediario || !Array.isArray(venda.crediario.parcelas) || !editor) return;
+  var parcelas = venda.crediario.parcelas;
+  var html = '<div style="font-size:11px;font-weight:700;color:#0d2b4e;margin-bottom:8px">Editar parcelas pendentes</div>';
+  parcelas.forEach(function(p, i){
+    html += '<div style="display:grid;grid-template-columns:42px 1fr 1fr;gap:6px;align-items:center;margin:5px 0;font-size:10px">';
+    html += '<strong>'+(i+1)+'/'+parcelas.length+'</strong>';
+    if (p.status === 'Pago') {
+      html += '<span style="color:#16a34a">Paga — '+fmtDate(p.data)+'</span><span style="font-weight:700;color:#64748b">'+fmtMoney(p.valor)+'</span>';
+    } else {
+      html += '<input type="date" data-rec-parcela-data="'+i+'" value="'+(p.data||'')+'" aria-label="Vencimento da parcela '+(i+1)+'" style="min-width:0;padding:5px;border:1px solid #cbd5e1;border-radius:5px;font-size:10px"/>';
+      html += '<input type="number" min="0.01" step="0.01" data-rec-parcela-valor="'+i+'" value="'+(Number(p.valor)||0).toFixed(2)+'" aria-label="Valor da parcela '+(i+1)+'" style="min-width:0;padding:5px;border:1px solid #cbd5e1;border-radius:5px;font-size:10px;text-align:right"/>';
+    }
+    html += '</div>';
+  });
+  html += '<div style="display:flex;justify-content:flex-end;gap:6px;margin-top:10px">';
+  html += '<button type="button" onclick="cancelarEditorParcelasRecibo()" style="padding:6px 10px;background:#e2e8f0;color:#334155;border:0;border-radius:5px;font-size:10px;cursor:pointer">Cancelar</button>';
+  html += '<button type="button" onclick="salvarEdicaoParcelasRecibo(\''+vendaId+'\')" style="padding:6px 10px;background:#16a34a;color:white;border:0;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer">Salvar alterações</button>';
+  html += '</div><div id="rec-cred-parcelas-erro" style="display:none;color:#b91c1c;font-size:10px;margin-top:8px"></div>';
+  editor.innerHTML = html;
+  editor.style.display = 'block';
+}
+
+function cancelarEditorParcelasRecibo() {
+  var editor = document.getElementById('rec-cred-parcelas-editor');
+  if (editor) { editor.style.display = 'none'; editor.innerHTML = ''; }
+}
+
+function salvarEdicaoParcelasRecibo(vendaId) {
+  var vendas = load('vendas');
+  var indice = vendas.findIndex(function(x){ return String(x.id) === String(vendaId); });
+  var editor = document.getElementById('rec-cred-parcelas-editor');
+  if (indice < 0 || !editor) return;
+  var venda = vendas[indice];
+  if (!venda.crediario || !Array.isArray(venda.crediario.parcelas)) return;
+  var parcelasAtualizadas = venda.crediario.parcelas.map(function(p){ return Object.assign({}, p); });
+  var entradasData = editor.querySelectorAll('[data-rec-parcela-data]');
+  var somaPendenteCentavos = 0;
+  var erro = '';
+  entradasData.forEach(function(inputData){
+    var i = Number(inputData.getAttribute('data-rec-parcela-data'));
+    var inputValor = editor.querySelector('[data-rec-parcela-valor="'+i+'"]');
+    var data = inputData.value;
+    var valor = inputValor ? Number(inputValor.value) : NaN;
+    if (!data || !Number.isFinite(valor) || valor <= 0) { erro = 'Preencha uma data e um valor válido em cada parcela pendente.'; return; }
+    parcelasAtualizadas[i].data = data;
+    parcelasAtualizadas[i].valor = Math.round(valor * 100) / 100;
+    somaPendenteCentavos += Math.round(valor * 100);
+  });
+  var erroEl = document.getElementById('rec-cred-parcelas-erro');
+  if (!erro && !entradasData.length) erro = 'Não há parcelas pendentes para editar.';
+  var grupo = venda.grupoVenda || venda.id;
+  var itensVenda = vendas.filter(function(x){ return (x.grupoVenda || x.id) === grupo; });
+  var totalVendaCentavos = Math.round(itensVenda.reduce(function(total, x){ return total + calcTotal(x); }, 0) * 100);
+  var parcelasPagas = parcelasAtualizadas.filter(function(p){ return p.status === 'Pago'; })
+    .reduce(function(total, p){ return total + Math.round((Number(p.valor)||0) * 100); }, 0);
+  var entradaCentavos = Math.round((Number(venda.crediario.entrada)||0) * 100);
+  var saldoPendenteCentavos = totalVendaCentavos - entradaCentavos - parcelasPagas;
+  if (!erro && somaPendenteCentavos !== saldoPendenteCentavos) {
+    erro = 'A soma das parcelas pendentes precisa fechar o saldo de '+fmtMoney(saldoPendenteCentavos/100)+'.';
+  }
+  if (erro) {
+    if (erroEl) { erroEl.textContent = erro; erroEl.style.display = 'block'; }
+    else showToast(erro, 'error');
+    return;
+  }
+
+  vendas.forEach(function(x, i){
+    if ((x.grupoVenda || x.id) !== grupo || !x.crediario) return;
+    vendas[i].crediario.parcelas = parcelasAtualizadas.map(function(p){ return Object.assign({}, p); });
+  });
+  save('vendas', vendas);
+  cancelarEditorParcelasRecibo();
+  if (typeof renderContasCrediario === 'function') renderContasCrediario();
+  if (typeof renderPainelFinanceiroAdmin === 'function') renderPainelFinanceiroAdmin();
+  if (typeof renderVendas === 'function') renderVendas();
+  imprimirRecibo(vendaId);
+  showToast('Parcelas atualizadas nesta venda.', 'success');
 }
 
 function fecharReciboENovaVenda() {
@@ -18272,7 +18360,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v502</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v503</div>
 </div>
 </aside>
 </body>
