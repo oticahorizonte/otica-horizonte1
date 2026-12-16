@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v504</title>
+<title>Ótica Horizonte — Sistema de Gestão v505</title>
 <script src="./js/finance-core.js?v=500"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
 <link href="icon-192.png" rel="shortcut icon" type="image/png"/>
@@ -16374,12 +16374,92 @@ function renderContasCrediario() {
 
         ${p.status!=='Pago'?`<button class="btn btn-sm btn-success" onclick="pagarParcelaCrediario('${p.vendaId}',${p.parcIdx})" data-tip="Marcar como pago">✅ Pagar</button>`:''}
         ${p.status!=='Pago'?`<button class="btn btn-sm btn-outline" onclick="editarDataParcela('${p.vendaId}',${p.parcIdx},'${p.data}')" data-tip="Editar data">📅</button>`:''}
+        ${p.status!=='Pago'?`<button class="btn btn-sm btn-outline" onclick="editarParcelasCrediario('${p.vendaId}',${p.parcIdx})" data-tip="Editar valores e vencimentos das parcelas pendentes">✏️ Editar</button>`:''}
 
         ${p.status!=='Pago'?`<button class="btn btn-sm" onclick="whatsappCobranca('${p.clienteNome}','${p.vendaId}',${p.parcIdx+1},${p.total},'${p.data}',${p.valor})" data-tip="Lembrete WhatsApp" style="background:#25d366;color:white">📱</button>`:''}
         ${isAdmin()?`<button class="btn btn-sm btn-danger" onclick="excluirVendaCrediario('${p.grupoVenda||p.vendaId}')" data-tip="Excluir venda" style="font-size:11px">🗑️</button>`:''}
       </td>
     </tr>`;
   }).join('') : '<tr><td colspan="7" style="padding:20px;text-align:center;color:var(--text-muted)">'+(parcelas.length?'Nenhuma parcela corresponde ao filtro.':'Nenhuma parcela de crediário')+'</td></tr>';
+}
+
+function editarParcelasCrediario(vendaId, parcIdxFoco) {
+  var vendas = load('vendas');
+  var venda = vendas.find(function(v){ return String(v.id) === String(vendaId); });
+  if (!venda || !venda.crediario || !Array.isArray(venda.crediario.parcelas)) {
+    showToast('Não foi possível localizar as parcelas desta venda.', 'error');
+    return;
+  }
+  var parcelas = venda.crediario.parcelas;
+  var pendentes = parcelas.map(function(p, i){ return { parcela:p, indice:i }; })
+    .filter(function(item){ return item.parcela.status !== 'Pago'; });
+  if (!pendentes.length) { showToast('Esta venda não possui parcelas pendentes para editar.', 'warning'); return; }
+
+  var modalAntigo = document.getElementById('modal-editar-parcelas-crediario');
+  if (modalAntigo) modalAntigo.remove();
+  var modal = document.createElement('div');
+  modal.id = 'modal-editar-parcelas-crediario';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(5,20,40,.62);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+  var saldoPendente = pendentes.reduce(function(s,item){ return s + (Number(item.parcela.valor)||0); },0);
+  var linhas = pendentes.map(function(item){
+    var p = item.parcela, i = item.indice;
+    var foco = i === Number(parcIdxFoco) ? 'border:2px solid #d6b84c;background:#fffdf2;' : 'border:1px solid #dbe3ed;background:#fff;';
+    var valor = (Number(p.valor)||0).toFixed(2);
+    return '<div style="display:grid;grid-template-columns:70px minmax(120px,1fr) minmax(120px,1fr);gap:8px;align-items:center;padding:8px;margin:6px 0;border-radius:8px;'+foco+'">'
+      + '<strong>'+ (i+1)+'/'+parcelas.length +'</strong>'
+      + '<label style="font-size:11px;color:#52647a">Vencimento<input type="date" data-cred-edit-data="'+i+'" value="'+String(p.data||'')+'" style="display:block;width:100%;padding:7px;margin-top:3px;border:1px solid #cbd5e1;border-radius:6px"></label>'
+      + '<label style="font-size:11px;color:#52647a">Valor (R$)<input type="number" min="0.01" step="0.01" data-cred-edit-valor="'+i+'" value="'+valor+'" style="display:block;width:100%;padding:7px;margin-top:3px;border:1px solid #cbd5e1;border-radius:6px"></label>'
+      + '</div>';
+  }).join('');
+  modal.innerHTML = '<div style="background:#fff;border-radius:12px;padding:18px;max-width:560px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.3)">'
+    + '<div style="font-size:16px;font-weight:700;color:#0d2b4e;margin-bottom:4px">✏️ Editar parcelas do crediário</div>'
+    + '<div style="font-size:12px;color:#64748b;margin-bottom:12px">Venda '+String(vendaId)+' · ajuste as parcelas pendentes para que a soma feche o saldo restante.</div>'
+    + linhas
+    + '<div style="padding:9px;background:#eff6ff;border-radius:7px;font-size:12px;color:#1e3a5f">Saldo pendente esperado: <strong>'+fmtMoney(saldoPendente)+'</strong></div>'
+    + '<div id="cred-edit-erro" style="display:none;color:#b91c1c;font-size:12px;margin-top:8px"></div>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">'
+    + '<button type="button" id="cred-edit-cancelar" class="btn btn-sm btn-outline">Cancelar</button>'
+    + '<button type="button" id="cred-edit-salvar" class="btn btn-sm btn-primary">Salvar alterações</button></div></div>';
+  document.body.appendChild(modal);
+  document.getElementById('cred-edit-cancelar').onclick = function(){ modal.remove(); };
+  document.getElementById('cred-edit-salvar').onclick = function(){
+    var vendasAtuais = load('vendas');
+    var vi = vendasAtuais.findIndex(function(v){ return String(v.id) === String(vendaId); });
+    if (vi < 0 || !vendasAtuais[vi].crediario || !Array.isArray(vendasAtuais[vi].crediario.parcelas)) {
+      modal.remove(); showToast('A venda não foi encontrada ao salvar.', 'error'); return;
+    }
+    var atual = vendasAtuais[vi];
+    var entradasData = modal.querySelectorAll('[data-cred-edit-data]');
+    var somaPendenteCentavos = 0, erro = '';
+    entradasData.forEach(function(inputData){
+      var i = Number(inputData.getAttribute('data-cred-edit-data'));
+      var inputValor = modal.querySelector('[data-cred-edit-valor="'+i+'"]');
+      var valor = inputValor ? Number(inputValor.value) : NaN;
+      if (!inputData.value || !Number.isFinite(valor) || valor <= 0) { erro = 'Informe vencimento e valor válido em todas as parcelas pendentes.'; return; }
+      somaPendenteCentavos += Math.round(valor*100);
+    });
+    var grupo = atual.grupoVenda || atual.id;
+    var itensVenda = vendasAtuais.filter(function(x){ return (x.grupoVenda || x.id) === grupo; });
+    var totalVendaCentavos = Math.round(itensVenda.reduce(function(total,x){ return total + calcTotal(x); },0)*100);
+    var pagasCentavos = atual.crediario.parcelas.filter(function(p){ return p.status === 'Pago'; })
+      .reduce(function(total,p){ return total + Math.round((Number(p.valor)||0)*100); },0);
+    var entradaCentavos = Math.round((Number(atual.crediario.entrada)||0)*100);
+    var saldoCentavos = totalVendaCentavos - entradaCentavos - pagasCentavos;
+    if (!erro && somaPendenteCentavos !== saldoCentavos) erro = 'A soma das parcelas pendentes deve fechar o saldo de '+fmtMoney(saldoCentavos/100)+'. Ajuste os valores antes de salvar.';
+    if (erro) { var erroEl = document.getElementById('cred-edit-erro'); erroEl.textContent = erro; erroEl.style.display = 'block'; return; }
+    entradasData.forEach(function(inputData){
+      var i = Number(inputData.getAttribute('data-cred-edit-data'));
+      var inputValor = modal.querySelector('[data-cred-edit-valor="'+i+'"]');
+      atual.crediario.parcelas[i].data = inputData.value;
+      atual.crediario.parcelas[i].valor = Math.round(Number(inputValor.value)*100)/100;
+    });
+    save('vendas', vendasAtuais);
+    if (window._firebaseReady && window._fb) window._fb.saveCollection('vendas', vendasAtuais).catch(function(){ showToast('Alterações salvas neste dispositivo, mas a sincronização com a nuvem falhou.', 'error'); });
+    modal.remove();
+    renderContasCrediario();
+    if (typeof renderPainelFinanceiroAdmin === 'function') renderPainelFinanceiroAdmin();
+    showToast('Parcelas atualizadas com sucesso!', 'success');
+  };
 }
 
 function editarDataParcela(vendaId, parcIdx, dataAtual) {
@@ -18391,7 +18471,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v504</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v505</div>
 </div>
 </aside>
 </body>
