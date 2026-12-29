@@ -4,10 +4,11 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v506</title>
+<title>Ótica Horizonte — Sistema de Gestão v508</title>
 <script src="./js/finance-core.js?v=500"></script>
-<script src="./js/sync-core.js?v=506"></script>
-<script src="./js/sync-runtime.js?v=506"></script>
+<script src="./js/sync-core.js?v=507"></script>
+<script src="./js/sync-runtime.js?v=507"></script>
+<script src="./js/atomic-sale.js?v=508"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
 <link href="icon-192.png" rel="shortcut icon" type="image/png"/>
 <style>
@@ -2020,6 +2021,31 @@ async function zerarVendasOS() {
     const db = getFirestore(app);
 
     window._fb = {
+      async gravarOperacao(op, reconcile) {
+        var names = Object.keys(op.modules);
+        return runTransaction(db, async function(transaction) {
+          var markerRef = doc(db, '_collections', 'op_v1_' + op.id);
+          var marker = await transaction.get(markerRef);
+          var refs = names.map(function(name){ return doc(db, '_collections', name); });
+          var snapshots = await Promise.all(refs.map(function(ref){ return transaction.get(ref); }));
+          var result = {};
+          names.forEach(function(name, i) {
+            if (!marker.exists() && !snapshots[i].exists() && op.modules[name].before.length) {
+              var missing = new Error('Dados de '+name+' não encontrados na nuvem.');
+              missing.code = 'operacao-invalida'; throw missing;
+            }
+            var remote = snapshots[i].exists() ? JSON.parse(snapshots[i].data().data || '[]') : [];
+            result[name] = marker.exists() ? remote : reconcile(name, op.modules[name], remote);
+          });
+          if (!marker.exists()) {
+            names.forEach(function(name, i) {
+              transaction.set(refs[i], {data:JSON.stringify(result[name]), ts:Date.now()});
+            });
+            transaction.set(markerRef, {data:JSON.stringify({tipo:op.type, recibo:op.receipt}), ts:Date.now()});
+          }
+          return result;
+        });
+      },
       async saveCollection(colName, data) {
         var syncState = window._cloudSyncState || (window._cloudSyncState = {pending:0, modules:{}, lastSuccessAt:0});
         syncState.pending++;
@@ -5599,7 +5625,8 @@ window.addEventListener('beforeprint', updatePrintDate);
 const KEYS = { clientes:'otica_clientes', receitas:'otica_receitas', produtos:'otica_produtos', vendas:'otica_vendas', os:'otica_os', user:'otica_user', agendamentos:'otica_agendamentos', composicoes:'otica_composicoes', historico_estoque:'otica_historico_estoque', rascunho_venda:'otica_rascunho_venda', despesas:'otica_despesas', entradas:'otica_entradas', usuarios:'otica_usuarios', metas_vendas:'otica_metas_vendas', config_comissao:'otica_config_comissao', meta_faturamento:'otica_meta_faturamento', prolabore:'otica_prolabore', custos_precificacao:'otica_custos_precificacao' }; // usuarios gerenciado separadamente
 
 // ─── Storage helpers ─────────────────────────────────────────────────────────
-const load = k => JSON.parse(localStorage.getItem(KEYS[k]) || '[]');
+const _loadLocal = k => JSON.parse(localStorage.getItem(KEYS[k]) || '[]');
+const load = k => window.OticaOperacao ? window.OticaOperacao.read(k, _loadLocal(k)) : _loadLocal(k);
 const _saveBase = (k,v) => localStorage.setItem(KEYS[k], JSON.stringify(v));
 var _telasSyncTimer;
 var _modulosSyncPendentes = new Set();
@@ -5626,6 +5653,7 @@ var _sistemaInicializando = true;
 setTimeout(function(){ _sistemaInicializando = false; }, 5000);
 
 const save = function(k, v) {
+  if (window.OticaOperacao && window.OticaOperacao.record(k, v, _loadLocal(k))) return;
   _saveBase(k, v);
   if (_sistemaInicializando) return;
   var criticos = ['vendas','os','produtos','clientes','receitas','agendamentos','despesas','composicoes','entradas','historico_estoque','usuarios','metas_vendas','config_comissao','meta_faturamento','prolabore','custos_precificacao','taxas_cartao'];
@@ -9068,11 +9096,57 @@ function renderVendas() {
 }
 
 
-function saveVenda() {
+function assinaturaVendaAtual(tipo) {
+  return JSON.stringify({tipo:tipo, itens:tipo === 'legada' ? _carrinho : _vendaItens,
+    cliente:(document.getElementById('venda-cliente')||{}).value,
+    pagamento:(document.getElementById('venda-pag')||{}).value,
+    desconto:(document.getElementById(tipo === 'legada' ? 'venda-desc-global-reais' : 'venda-unif-desc-reais')||{}).value,
+    credEntrada:(document.getElementById('cred-entrada')||{}).value,
+    credParcelas:(document.getElementById('cred-parcelas')||{}).value});
+}
+async function executarComOperacaoConjunta(tipo, executar) {
+  if (window._operacaoConjuntaEmAndamento) { showToast('Aguarde a confirmação da operação.', 'warning'); return; }
+  window._operacaoConjuntaEmAndamento = true;
+  var assinatura = tipo === 'parcela' ? '' : assinaturaVendaAtual(tipo);
+  var orcamentoAnterior = window._orcamentoFechando;
+  try {
+    var anterior = await window.OticaOperacao.recover();
+    if (anterior) {
+      if (anterior.type !== 'parcela' && anterior.signature === assinatura && assinatura) {
+        if (anterior.type === 'legada') { _carrinho = []; _carrinhoInterno = []; }
+        else { _vendaItens = []; _vendaGrupoAtual = null; }
+        if (typeof limparRascunhoVenda === 'function') limparRascunhoVenda();
+        localStorage.removeItem('otica_rascunho_venda');
+      }
+      closeModal('modal-venda');
+      if (typeof renderVendas === 'function') renderVendas();
+      if (typeof renderContasCrediario === 'function') renderContasCrediario();
+      showToast('Operação anterior confirmada. Confira o registro antes de continuar.', 'success');
+      if (anterior.receipt) imprimirRecibo(anterior.receipt);
+      return;
+    }
+    window.OticaOperacao.start(assinatura);
+    await executar();
+  } catch (e) {
+    window._orcamentoFechando = orcamentoAnterior;
+    showToast('Operação não concluída neste aparelho. '+(e.message || 'Confira a conexão e tente novamente.'), 'warning');
+  } finally {
+    window.OticaOperacao.cancel();
+    window._saveVendaEmAndamento = false;
+    window._operacaoConjuntaEmAndamento = false;
+  }
+}
+function saveVenda() { return executarComOperacaoConjunta('legada', executarVendaLegada); }
+function baixarProdutoNaVenda(produto, quantidade) {
+  var qtd = Number(quantidade), disponivel = Number(produto && produto.qtd);
+  if (!produto || !Number.isFinite(qtd) || qtd <= 0 || !Number.isFinite(disponivel) || disponivel < qtd)
+    throw new Error('Estoque insuficiente para '+(produto ? produto.cod : 'o produto')+'. Confira o carrinho.');
+  produto.qtd = disponivel - qtd;
+}
+async function executarVendaLegada() {
   // Proteção contra dupla execução
   if (window._saveVendaEmAndamento) { console.warn('saveVenda já em andamento'); return; }
   window._saveVendaEmAndamento = true;
-  setTimeout(() => { window._saveVendaEmAndamento = false; }, 3000);
 
   const clienteId = parseInt(document.getElementById('venda-cliente').value);
   if (!clienteId) { window._saveVendaEmAndamento = false; showToast('Selecione o cliente!','error'); return; }
@@ -9122,8 +9196,8 @@ function saveVenda() {
     if (item.tipo === 'oculos-completo' && item.detalhes) {
       item.detalhes.forEach(d => {
         const pi2 = prods.findIndex(p=>p.cod===d.cod);
-        if (pi2>=0) {
-          prods[pi2].qtd = Math.max(0, prods[pi2].qtd - (d.qtd||1));
+        if (pi2>=0 && prods[pi2].cat !== 'Serviço') {
+          baixarProdutoNaVenda(prods[pi2], d.qtd||1);
           registrarMovimentacaoEstoque(d.cod, d.qtd||1, 'saida', 'Venda', grupoVenda);
         }
       });
@@ -9132,7 +9206,7 @@ function saveVenda() {
       if (pi>=0) {
         // Servicos nao baixam estoque
         if (prods[pi].cat !== 'Serviço') {
-          prods[pi].qtd = Math.max(0, prods[pi].qtd - item.qtd);
+          baixarProdutoNaVenda(prods[pi], item.qtd);
           registrarMovimentacaoEstoque(item.cod, item.qtd, 'saida', 'Venda', grupoVenda);
         }
       }
@@ -9262,6 +9336,15 @@ function saveVenda() {
     window._orcamentoFechando = null;
   }
 
+  if (pag === 'Crediário Próprio' && crediarioData && crediarioData.entrada > 0) {
+    var entradasVenda = load('entradas');
+    entradasVenda.push({id:'ENT-CRED-ENTRADA-' + grupoVenda, data:data, valor:crediarioData.entrada,
+      descricao:'Crediário — Entrada — ' + ((clis.find(function(c){ return c.id === clienteId; }) || {}).nome || 'Cliente'),
+      categoria:'Crediário', vendaRef:vendasCriadas[0] || '', auto:true, tipoEntrada:'entrada_inicial'});
+    save('entradas', entradasVenda);
+  }
+  await window.OticaOperacao.finish(vendasCriadas[0], 'venda');
+
   window._saveVendaEmAndamento = false;
 
   // Fechar modais
@@ -9272,13 +9355,6 @@ function saveVenda() {
 
   // Atualizar registro de vendas imediatamente
   renderVendas();
-
-  // Sync imediato com Firebase após venda
-  if (window._firebaseReady && window._fb) {
-    window._fb.saveCollection('vendas', load('vendas')).then(function(ok){
-      if(ok) { localStorage.setItem('otica_ultimo_sync', Date.now().toString()); if(typeof atualizarSyncIndicator==='function') atualizarSyncIndicator(); }
-    });
-  }
 
   // Ir direto para impressão do recibo
   if (vendasCriadas.length > 0) {
@@ -15544,10 +15620,10 @@ function salvarOrcamentoVendaUnif() {
   if (typeof renderVendas === 'function') renderVendas();
 }
 
-function registrarVendaUnif() {
+function registrarVendaUnif() { return executarComOperacaoConjunta('unificada', executarVendaUnificada); }
+async function executarVendaUnificada() {
   if (window._saveVendaEmAndamento) { showToast('Aguarde...','warning'); return; }
   window._saveVendaEmAndamento = true;
-  setTimeout(function(){ window._saveVendaEmAndamento = false; }, 5000);
 
   var clienteId = parseInt((document.getElementById('venda-cliente')||{}).value||'0');
   if (!clienteId) { window._saveVendaEmAndamento = false; showToast('Selecione o cliente!','error'); return; }
@@ -15601,7 +15677,7 @@ function registrarVendaUnif() {
       if (item.cat !== 'Serviço') {
         var pi = prods.findIndex(function(p){ return p.cod===item.cod; });
         if (pi >= 0) {
-          prods[pi].qtd = Math.max(0, prods[pi].qtd - item.qtd);
+          baixarProdutoNaVenda(prods[pi], item.qtd);
           registrarMovimentacaoEstoque(item.cod, item.qtd, 'saida', 'Venda', grupoVenda);
         }
       }
@@ -15678,7 +15754,7 @@ function registrarVendaUnif() {
     if (item.cat !== 'Serviço') {
       var pi = prods.findIndex(function(p){ return p.cod===item.cod; });
       if (pi >= 0) {
-        prods[pi].qtd = Math.max(0, prods[pi].qtd - item.qtd);
+        baixarProdutoNaVenda(prods[pi], item.qtd);
         registrarMovimentacaoEstoque(item.cod, item.qtd, 'saida', 'Venda', grupoVenda);
       }
     }
@@ -15725,7 +15801,7 @@ function registrarVendaUnif() {
     var entradas2 = load('entradas');
     var dataHoje2 = data || (function(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
     entradas2.push({
-      id: 'ENT-CRED-ENTRADA-' + Date.now(),
+      id: 'ENT-CRED-ENTRADA-' + grupoVenda,
       data: dataHoje2,
       valor: crediarioData.entrada,
       descricao: 'Crediário — Entrada — ' + nomeCliente2,
@@ -15735,11 +15811,9 @@ function registrarVendaUnif() {
       tipoEntrada: 'entrada_inicial'
     });
     save('entradas', entradas2);
-    if (window._firebaseReady && window._fb) {
-      window._fb.saveCollection('entradas', load('entradas')).catch(function(){});
-    }
   }
 
+  await window.OticaOperacao.finish(vendasCriadas[0], 'venda');
   window._saveVendaEmAndamento = false;
   _vendaItens = [];
   _vendaGrupoAtual = null;
@@ -16578,6 +16652,9 @@ function editarDataParcela(vendaId, parcIdx, dataAtual) {
 }
 
 function pagarParcelaCrediario(vendaId, parcIdx) {
+  return executarComOperacaoConjunta('parcela', function(){ return executarPagamentoParcela(vendaId, parcIdx); });
+}
+async function executarPagamentoParcela(vendaId, parcIdx) {
   var vendas = load('vendas');
   var vi = vendas.findIndex(v=>v.id===vendaId);
   if (vi<0 || !vendas[vi].crediario) return;
@@ -16603,17 +16680,24 @@ function pagarParcelaCrediario(vendaId, parcIdx) {
   var totalParcelas = venda.crediario.parcelas.length;
 
   var entradas = load('entradas');
+  var vendaReferencia = vendas.filter(function(v){ return (v.grupoVenda || v.id) === grupoParcela; })
+    .map(function(v){ return String(v.id); }).sort()[0] || String(vendaId);
+  var entradaId = 'ENT-CRED-' + grupoParcela + '-' + parcIdx;
+  var entradaExistente = entradas.some(function(e){
+    return e.id === entradaId || (e.auto === true && e.categoria === 'Crediário' &&
+      String(e.vendaRef) === vendaReferencia && Number(e.parcIdx) === Number(parcIdx));
+  });
   var novaEntrada = {
-    id: 'ENT-CRED-' + Date.now(),
+    id: entradaId,
     data: hoje,
     valor: parcela.valor || 0,
     descricao: 'Crediário — Parcela ' + numParcela + '/' + totalParcelas + ' — ' + nomeCliente,
     categoria: 'Crediário',
-    vendaRef: vendaId,
+    vendaRef: vendaReferencia,
     parcIdx: parcIdx,
     auto: true
   };
-  entradas.push(novaEntrada);
+  if (!entradaExistente) entradas.push(novaEntrada);
   save('entradas', entradas);
 
   // ── Verificar se todas as parcelas foram pagas → marcar venda como Pago ──
@@ -16630,11 +16714,7 @@ function pagarParcelaCrediario(vendaId, parcIdx) {
 
   save('vendas', vendas);
 
-  // Sync Firebase
-  if (window._firebaseReady && window._fb) {
-    window._fb.saveCollection('vendas', load('vendas')).catch(function(){});
-    window._fb.saveCollection('entradas', load('entradas')).catch(function(){});
-  }
+  await window.OticaOperacao.finish('', 'parcela');
 
   renderContasCrediario();
   // Forçar re-render do painel financeiro para mostrar nova entrada
@@ -17935,7 +18015,7 @@ function renderHistoricoEstoque() {
 function registrarMovimentacaoEstoque(cod, qtd, tipo, motivo, ref) {
   var hist = load('historico_estoque') || [];
   hist.push({
-    id: Date.now(),
+    id: 'MOV-' + (globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : Date.now()+'-'+Math.random().toString(36).slice(2)),
     data: (function(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })(),
     cod: cod,
     qtd: Math.abs(qtd),
@@ -18558,7 +18638,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v506</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v508</div>
 </div>
 </aside>
 </body>

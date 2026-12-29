@@ -32,6 +32,16 @@
     keys.forEach(function(key) {
       var before = b.get(key), mine = l.get(key), theirs = r.get(key), chosen;
       if (equal(mine, before)) chosen = theirs;
+      else if (options && options.stock && before && mine && theirs &&
+          equal(withoutQuantity(before), withoutQuantity(mine)) &&
+          Number(mine.qtd) !== Number(before.qtd) && Number(theirs.qtd) !== Number(before.qtd)) {
+        // Quantidades iguais podem representar duas vendas diferentes.
+        // Sem identificar a movimentação, é preciso conferir o estoque.
+        if (Number(mine.qtd) === Number(theirs.qtd)) throw new Error('Alterações simultâneas no estoque de ' + key + '. Confira as vendas e a quantidade.');
+        var quantity = Number(theirs.qtd) + Number(mine.qtd) - Number(before.qtd);
+        if (!Number.isFinite(quantity) || quantity < 0) throw new Error('Estoque insuficiente para conciliar ' + key + '.');
+        chosen = Object.assign({}, theirs, {qtd:quantity});
+      }
       else if (equal(theirs, before) || equal(mine, theirs)) chosen = mine;
       else if (options && options.stock && before && mine && theirs &&
           equal(withoutQuantity(before), withoutQuantity(mine)) &&

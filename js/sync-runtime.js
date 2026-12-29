@@ -111,5 +111,11 @@
     });
   }
   function stop() { stops.forEach(function(fn){ if (typeof fn === 'function') fn(); }); stops = []; refresh = null; }
-  root.OticaSync = {supported:supported, receive:receive, write:write, watch:watch, stop:stop};
+  function settled(name, data) {
+    var base = getBase(name);
+    return base !== null && !busy[name] && !blocked[name] && root.OticaSyncCore.equal(cloudForm(name, data), base);
+  }
+  function confirm(name, data) { setBase(name, data); blocked[name] = false; }
+  root.OticaSync = {supported:supported, receive:receive, write:write, watch:watch, stop:stop,
+    settled:settled, confirm:confirm, cloudForm:cloudForm, restorePhotos:restorePhotos};
 })(globalThis);
