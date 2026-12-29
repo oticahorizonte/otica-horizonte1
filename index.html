@@ -4,8 +4,10 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v505</title>
+<title>Ótica Horizonte — Sistema de Gestão v506</title>
 <script src="./js/finance-core.js?v=500"></script>
+<script src="./js/sync-core.js?v=506"></script>
+<script src="./js/sync-runtime.js?v=506"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
 <link href="icon-192.png" rel="shortcut icon" type="image/png"/>
 <style>
@@ -2002,7 +2004,7 @@ async function zerarVendasOS() {
 <!-- Firebase SDK -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, setDoc, getDoc, getDocFromServer, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyDK2rBr4xO1v2O7p4Cclz8rU-XRdZu4PRw",
@@ -2033,8 +2035,20 @@ async function zerarVendasOS() {
               return c;
             });
           }
-          var jsonStr = JSON.stringify(data);
-          await setDoc(doc(db, '_collections', colName), { data: jsonStr, ts: Date.now() });
+          var ref = doc(db, '_collections', colName);
+          if (window.OticaSync && window.OticaSync.supported(colName, data)) {
+            await window.OticaSync.write(colName, data, function(reconcile) {
+              return runTransaction(db, async function(transaction) {
+                var snap = await transaction.get(ref);
+                var remote = snap.exists() ? JSON.parse(snap.data().data || '[]') : [];
+                var merged = reconcile(remote);
+                if (!window.OticaSyncCore.equal(remote, merged)) transaction.set(ref, {data:JSON.stringify(merged), ts:Date.now()});
+                return merged;
+              });
+            });
+          } else {
+            await setDoc(ref, { data: JSON.stringify(data), ts: Date.now() });
+          }
           syncState.pending = Math.max(0, syncState.pending-1);
           syncState.modules[colName] = {status:'saved', updatedAt:Date.now(), error:''};
           syncState.lastSuccessAt = Date.now();
@@ -2053,7 +2067,22 @@ async function zerarVendasOS() {
           return false;
         }
       },
-            async loadCollection(colName) {
+      iniciarTempoReal(keys) {
+        window.OticaSync.watch(keys, function(name, receive) {
+          return onSnapshot(doc(db, '_collections', name), {includeMetadataChanges:true}, function(snap) {
+            if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+            try { receive(snap.exists() ? JSON.parse(snap.data().data || '[]') : []); }
+            catch (e) { console.warn('Leitura de sincronização:', name, e); }
+          }, function(e) {
+            console.warn('Sincronização interrompida:', name, e.message);
+            if (typeof showToast === 'function') showToast('Sincronização interrompida em '+name+'.', 'warning');
+          });
+        }, async function(name) {
+          var snap = await getDocFromServer(doc(db, '_collections', name));
+          return snap.exists() ? JSON.parse(snap.data().data || '[]') : [];
+        });
+      },
+      async loadCollection(colName) {
         try {
           const snap = await getDoc(doc(db, '_collections', colName));
           if (snap.exists()) return JSON.parse(snap.data().data || '[]');
@@ -2077,6 +2106,18 @@ async function zerarVendasOS() {
           try {
             var data = await window._fb.loadCollection(k);
             if (data !== null && data !== undefined) {
+              if (window.OticaSync && window.OticaSync.supported(k, data)) {
+                var local = JSON.parse(localStorage.getItem(keys[k]) || '[]');
+                try {
+                  var reconciled = window.OticaSync.receive(k, local, data);
+                  localStorage.setItem(keys[k], JSON.stringify(reconciled));
+                } catch (e) {
+                  console.warn('Conciliação pendente:', k, e.message);
+                  if (typeof showToast === 'function') showToast('Confira a conciliação de '+k+' antes de salvar.', 'warning');
+                }
+                ok++;
+                continue;
+              }
               // Para produtos: preservar fotos Cloudinary do localStorage
               if (k === 'produtos' && Array.isArray(data)) {
                 var localProds = JSON.parse(localStorage.getItem(keys[k])||'[]');
@@ -5560,6 +5601,26 @@ const KEYS = { clientes:'otica_clientes', receitas:'otica_receitas', produtos:'o
 // ─── Storage helpers ─────────────────────────────────────────────────────────
 const load = k => JSON.parse(localStorage.getItem(KEYS[k]) || '[]');
 const _saveBase = (k,v) => localStorage.setItem(KEYS[k], JSON.stringify(v));
+var _telasSyncTimer;
+var _modulosSyncPendentes = new Set();
+function atualizarTelasSync(modulo) {
+  _modulosSyncPendentes.add(modulo);
+  clearTimeout(_telasSyncTimer);
+  _telasSyncTimer = setTimeout(function() {
+    if (!loadUser()) { _modulosSyncPendentes.clear(); return; }
+    var funcoes = new Set(['renderDashboard']);
+    var porModulo = {
+      vendas:['renderVendas','renderContasCrediario','renderFinanceiro'],
+      produtos:['renderProdutos'], clientes:['renderClientes'], os:['renderOS'],
+      entradas:['renderEntradas','renderFinanceiro'], despesas:['renderDespesas','renderFinanceiro'],
+      prolabore:['renderFinanceiro'], historico_estoque:['renderProdutos'],
+      composicoes:['renderOrcamentos'], receitas:['renderReceitas'], agendamentos:['renderAgendamentos']
+    };
+    _modulosSyncPendentes.forEach(function(m){ (porModulo[m] || []).forEach(function(f){ funcoes.add(f); }); });
+    _modulosSyncPendentes.clear();
+    funcoes.forEach(function(f){ if (typeof window[f] === 'function') { try { window[f](); } catch(e) { console.warn('Atualização de tela:', f, e); } } });
+  }, 150);
+}
 var _saveDebounceTimers = {};
 var _sistemaInicializando = true;
 setTimeout(function(){ _sistemaInicializando = false; }, 5000);
@@ -5574,7 +5635,7 @@ const save = function(k, v) {
     delete _saveDebounceTimers[k];
     var dadosAtuais = load(k);
     // Nunca enviar dados vazios para o Firebase
-    if (Array.isArray(dadosAtuais) && dadosAtuais.length === 0) return;
+    if (Array.isArray(dadosAtuais) && dadosAtuais.length === 0 && !(window.OticaSync && window.OticaSync.supported(k, dadosAtuais))) return;
     tentarSalvarFirebaseDebounced(k, dadosAtuais, 5);
   }, 800);
 };
@@ -5663,6 +5724,12 @@ async function syncFirebaseToLocal() {
           var localData = null;
           if (localRaw) {
             try { localData = JSON.parse(localRaw); localLen = Array.isArray(localData) ? localData.length : Object.keys(localData).length; } catch(e){}
+          }
+          if (window.OticaSync && window.OticaSync.supported(k, data)) {
+            var reconciled = window.OticaSync.receive(k, localData || [], data);
+            localStorage.setItem(chave, JSON.stringify(reconciled));
+            ok++;
+            continue;
           }
 
           // Proteção 1: Firebase vazio E local tem dados → subir local para nuvem
@@ -6079,9 +6146,7 @@ function finalizarLogin(userObj, usuarios) {
           }
           // Carregar entradas
           window._fb.loadCollection('entradas').then(function(entradasCloud) {
-            if (entradasCloud && Array.isArray(entradasCloud) && entradasCloud.length > 0) {
-              localStorage.setItem('otica_entradas', JSON.stringify(entradasCloud));
-            }
+            // Entradas já foram conciliadas na sincronização inicial.
             // Carregar metas de vendas
             window._fb.loadCollection('metas_vendas').then(function(metasCloud) {
               if (metasCloud && typeof metasCloud === 'object' && Object.keys(metasCloud).length > 0) {
@@ -6116,6 +6181,7 @@ function finalizarLogin(userObj, usuarios) {
             }).catch(function(){});
             if (loadingEl) loadingEl.style.display = 'none';
             if (typeof iniciarBackupAutomaticoLocal === 'function') iniciarBackupAutomaticoLocal();
+            if (window._fb && window._fb.iniciarTempoReal) window._fb.iniciarTempoReal(KEYS);
             // Renderizar dashboard com dados ja carregados
             var _u3=loadUser(); showSection(_u3&&_u3.nivel!=='Admin'?'comissoes':'dashboard');
             aplicarControleAcesso();
@@ -6338,7 +6404,13 @@ function fmtTel(el) {
 function nextId(arr) { return arr.length ? Math.max(...arr.map(x=>x.id||0))+1 : 1; }
 function nextCode(arr, prefix) {
   const nums = arr.map(x => parseInt((x.id||'').replace(prefix+'-',''))||0);
-  return prefix + '-' + String((nums.length?Math.max(...nums):0)+1).padStart(4,'0');
+  var codigo = prefix + '-' + String((nums.length?Math.max(...nums):0)+1).padStart(4,'0');
+  if (prefix === 'V' || prefix === 'OS') {
+    var sufixo = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID() : Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12);
+    codigo += '-' + sufixo;
+  }
+  return codigo;
 }
 
 // ── Status badge ─────────────────────────────────────────────────
@@ -9007,7 +9079,7 @@ function saveVenda() {
   if (!_carrinho || _carrinho.length === 0) { window._saveVendaEmAndamento = false; showToast('Adicione pelo menos um produto ao carrinho!','warning'); return; }
   var descGlobal = parseFloat(document.getElementById('venda-desc-global-reais')?.value)||0;
   // Gerar ID único para agrupar todos os itens desta venda
-  var grupoVenda = 'GV-' + Date.now();
+  var grupoVenda = 'GV-' + Date.now() + '-' + Math.random().toString(36).slice(2,12);
   var subtotalCarrinho = _carrinho.reduce(function(s,item){ return s+(item.preco*item.qtd-(item.preco*item.qtd*(item.desc/100))); },0);
   var descGlobalPct = subtotalCarrinho>0?(descGlobal/subtotalCarrinho*100):0;
 
@@ -15501,7 +15573,7 @@ function registrarVendaUnif() {
   var arr = load('vendas');
   var prods = load('produtos');
   var clis = load('clientes');
-  var grupoVenda = 'GV-' + Date.now();
+  var grupoVenda = 'GV-' + Date.now() + '-' + Math.random().toString(36).slice(2,12);
   var vendasCriadas = [];
   var totalGeral = 0;
 
@@ -16453,6 +16525,11 @@ function editarParcelasCrediario(vendaId, parcIdxFoco) {
       atual.crediario.parcelas[i].data = inputData.value;
       atual.crediario.parcelas[i].valor = Math.round(Number(inputValor.value)*100)/100;
     });
+    vendasAtuais.forEach(function(v){
+      if ((v.grupoVenda || v.id) === grupo && v.crediario) {
+        v.crediario.parcelas = atual.crediario.parcelas.map(function(p){ return Object.assign({}, p); });
+      }
+    });
     save('vendas', vendasAtuais);
     if (window._firebaseReady && window._fb) window._fb.saveCollection('vendas', vendasAtuais).catch(function(){ showToast('Alterações salvas neste dispositivo, mas a sincronização com a nuvem falhou.', 'error'); });
     modal.remove();
@@ -16486,7 +16563,12 @@ function editarDataParcela(vendaId, parcIdx, dataAtual) {
     var vendas = load('vendas');
     var vi = vendas.findIndex(function(v){ return v.id===vendaId; });
     if (vi<0 || !vendas[vi].crediario) return;
-    vendas[vi].crediario.parcelas[parcIdx].data = novaData;
+    var grupo = vendas[vi].grupoVenda || vendas[vi].id;
+    vendas.forEach(function(v) {
+      if ((v.grupoVenda || v.id) === grupo && v.crediario && v.crediario.parcelas[parcIdx]) {
+        v.crediario.parcelas[parcIdx].data = novaData;
+      }
+    });
     save('vendas', vendas);
     renderContasCrediario();
     showToast('Data da parcela atualizada!', 'success');
@@ -16502,11 +16584,16 @@ function pagarParcelaCrediario(vendaId, parcIdx) {
 
   var venda = vendas[vi];
   var parcela = venda.crediario.parcelas[parcIdx];
+  if (!parcela || parcela.status === 'Pago') { showToast('Esta parcela já foi recebida ou não está disponível.', 'warning'); return; }
   var hoje = (function(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
 
   // Marcar parcela como paga
-  venda.crediario.parcelas[parcIdx].status = 'Pago';
-  venda.crediario.parcelas[parcIdx].dataPagamento = hoje;
+  var grupoParcela = venda.grupoVenda || venda.id;
+  vendas.forEach(function(v) {
+    if ((v.grupoVenda || v.id) !== grupoParcela || !v.crediario || !v.crediario.parcelas[parcIdx]) return;
+    v.crediario.parcelas[parcIdx].status = 'Pago';
+    v.crediario.parcelas[parcIdx].dataPagamento = hoje;
+  });
 
   // ── Registrar entrada automática no financeiro ──
   var clientes = load('clientes');
@@ -18471,7 +18558,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v505</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v506</div>
 </div>
 </aside>
 </body>

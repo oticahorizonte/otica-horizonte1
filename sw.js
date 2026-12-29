@@ -1,6 +1,6 @@
 // Cache de recursos estáticos do sistema. Dados do Firebase nunca entram no cache.
 const CACHE_PREFIX = 'otica-horizonte-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v506';
+const CACHE_NAME = CACHE_PREFIX + 'v507';
 const APP_SHELL = [
   './',
   './index.html',
@@ -8,7 +8,10 @@ const APP_SHELL = [
   './icon-192.png',
   './icon-512.png',
   './catalogo.html',
-  './os_print.html'
+  './os_print.html',
+  './js/finance-core.js',
+  './js/sync-core.js',
+  './js/sync-runtime.js'
 ];
 
 self.addEventListener('install', event => {
