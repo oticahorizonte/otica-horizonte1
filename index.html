@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v508</title>
+<title>Ótica Horizonte — Sistema de Gestão v509</title>
 <script src="./js/finance-core.js?v=500"></script>
 <script src="./js/sync-core.js?v=507"></script>
 <script src="./js/sync-runtime.js?v=507"></script>
@@ -6138,6 +6138,17 @@ function doLogin() {
   }
 
   finalizarLogin(userObj, usuarios);
+}
+
+function iniciarSyncSessaoRestaurada() {
+  function conectar() {
+    if (!loadUser()) return;
+    if (window._firebaseReady && window._fb && typeof window._fb.iniciarTempoReal === 'function') {
+      window._fb.iniciarTempoReal(KEYS);
+    }
+  }
+  if (window._firebaseReady && window._fb) conectar();
+  else window.addEventListener('firebaseReady', conectar, {once:true});
 }
 
 function finalizarLogin(userObj, usuarios) {
@@ -18067,6 +18078,7 @@ document.addEventListener('DOMContentLoaded', function() {
     checkOSAtrasadas();
     seedAgendamentos();
     seedComposicoes();
+    iniciarSyncSessaoRestaurada();
     setTimeout(verificarLembreteBackup, 3000);
   }
   // ──────────────────────────────────────────────────────────────────────────
@@ -18638,7 +18650,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v508</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v509</div>
 </div>
 </aside>
 </body>
