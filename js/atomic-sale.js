@@ -75,7 +75,9 @@
             ultimaCompra:[c.ultimaCompra||'', updated.ultimaCompra||''].sort().pop()});
         });
       }
-      return core.merge(before, after, remote, {});
+      var merged = core.merge(before, after, remote, {});
+      if (name === 'entradas' && root.OticaEntradaInicial) root.OticaEntradaInicial.validarNovas(before, after, merged);
+      return merged;
     } catch (e) { if (e.code === 'operacao-invalida') throw e; throw invalid(e.message); }
   }
   async function send(op) {

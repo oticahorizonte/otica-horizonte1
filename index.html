@@ -4,11 +4,12 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v511</title>
+<title>Ótica Horizonte — Sistema de Gestão v512</title>
 <script src="./js/finance-core.js?v=500"></script>
 <script src="./js/sync-core.js?v=507"></script>
 <script src="./js/sync-runtime.js?v=507"></script>
-<script src="./js/atomic-sale.js?v=508"></script>
+<script src="./js/entrada-inicial.js?v=512"></script>
+<script src="./js/atomic-sale.js?v=512"></script>
 <script src="./js/conciliacao-crediario.js?v=511"></script>
 <script src="./js/conciliacao-ui.js?v=511"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
@@ -9351,10 +9352,8 @@ async function executarVendaLegada() {
   }
 
   if (pag === 'Crediário Próprio' && crediarioData && crediarioData.entrada > 0) {
-    var entradasVenda = load('entradas');
-    entradasVenda.push({id:'ENT-CRED-ENTRADA-' + grupoVenda, data:data, valor:crediarioData.entrada,
-      descricao:'Crediário — Entrada — ' + ((clis.find(function(c){ return c.id === clienteId; }) || {}).nome || 'Cliente'),
-      categoria:'Crediário', vendaRef:vendasCriadas[0] || '', auto:true, tipoEntrada:'entrada_inicial'});
+    var entradasVenda = OticaEntradaInicial.registrar(load('entradas'), {grupo:grupoVenda, vendaRef:vendasCriadas[0], valor:crediarioData.entrada, data:data,
+      descricao:'Crediário — Entrada — ' + ((clis.find(function(c){ return c.id === clienteId; }) || {}).nome || 'Cliente')});
     save('entradas', entradasVenda);
   }
   await window.OticaOperacao.finish(vendasCriadas[0], 'venda');
@@ -15811,19 +15810,9 @@ async function executarVendaUnificada() {
   if (pag === 'Crediário Próprio' && crediarioData && crediarioData.entrada > 0) {
     var clientes2 = load('clientes');
     var cli2 = clientes2.find(function(c){ return String(c.id) === String(clienteId); });
-    var nomeCliente2 = cli2 ? cli2.nome : 'Cliente';
-    var entradas2 = load('entradas');
     var dataHoje2 = data || (function(){ var d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
-    entradas2.push({
-      id: 'ENT-CRED-ENTRADA-' + grupoVenda,
-      data: dataHoje2,
-      valor: crediarioData.entrada,
-      descricao: 'Crediário — Entrada — ' + nomeCliente2,
-      categoria: 'Crediário',
-      vendaRef: vendasCriadas[0] || '',
-      auto: true,
-      tipoEntrada: 'entrada_inicial'
-    });
+    var entradas2 = OticaEntradaInicial.registrar(load('entradas'), {grupo:grupoVenda, vendaRef:vendasCriadas[0], valor:crediarioData.entrada, data:dataHoje2,
+      descricao:'Crediário — Entrada — ' + (cli2 ? cli2.nome : 'Cliente')});
     save('entradas', entradas2);
   }
 
@@ -18653,7 +18642,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v511</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v512</div>
 </div>
 </aside>
 </body>
