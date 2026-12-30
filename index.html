@@ -4,11 +4,13 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0" name="viewport"/>
-<title>Ótica Horizonte — Sistema de Gestão v509</title>
+<title>Ótica Horizonte — Sistema de Gestão v510</title>
 <script src="./js/finance-core.js?v=500"></script>
 <script src="./js/sync-core.js?v=507"></script>
 <script src="./js/sync-runtime.js?v=507"></script>
 <script src="./js/atomic-sale.js?v=508"></script>
+<script src="./js/conciliacao-crediario.js?v=510"></script>
+<script src="./js/conciliacao-ui.js?v=510"></script>
 <link href="icon-192.png" rel="icon" type="image/png"/>
 <link href="icon-192.png" rel="shortcut icon" type="image/png"/>
 <style>
@@ -3137,6 +3139,7 @@ function instalarApp() {
 <option value="pagas">Pagas</option>
 </select>
 </div>
+<div style="margin-bottom:12px"><button class="btn btn-outline" onclick="isAdmin() ? abrirConciliacaoCrediario() : showToast('Acesso disponível ao administrador.', 'warning')">Conferir venda agrupada</button></div>
 <div class="cards-grid" id="contas-crediario-cards" style="margin-bottom:12px"></div>
 <div class="card-body" style="padding:0;overflow-x:hidden">
 <table><thead><tr><th>Venda</th><th>Cliente</th><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead>
@@ -18650,7 +18653,7 @@ var _keysOriginalPL = null;
 <a href="#" id="dark-toggle" onclick="toggleDark()" style="padding:7px 4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.6);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🌙 Escuro</a>
 <a href="#" onclick="event.preventDefault();doLogout()" style="padding:7px 4px;background:rgba(220,38,38,.15);border:1px solid rgba(220,38,38,.3);border-radius:8px;color:rgba(255,100,100,.9);text-decoration:none;font-size:11px;text-align:center;display:flex;align-items:center;justify-content:center;gap:4px">🚪 Sair</a>
 </div>
-<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v509</div>
+<div style="text-align:center;margin-top:8px;font-size:9px;color:rgba(255,255,255,.25)">© 2026 Ótica Horizonte · v510</div>
 </div>
 </aside>
 </body>
