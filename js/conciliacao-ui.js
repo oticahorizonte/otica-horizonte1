@@ -14,10 +14,11 @@
     if(!groups.size){showToast('Nenhuma venda agrupada disponível.','warning');return;}
     const dlg=el('dialog');dlg.style.cssText='width:min(680px,95vw);max-height:90vh;overflow:auto;border:1px solid #9aabc0;border-radius:12px;padding:20px;color:#16314c;background:white;z-index:10000';
     const title=el('h3','Conferir crediário agrupado'), note=el('p','Selecione o grupo e confira o recibo e os recebimentos antes de salvar. Esta ação corrige registros históricos.');
-    const groupSelect=el('select'), sourceSelect=el('select'), area=el('div'), result=el('div');
+    const groupSelect=el('select'), sourceSelect=el('select'), area=el('div'), result=el('div'), status=el('p');
+    status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.style.cssText='margin:10px 0;font-weight:600';
     const addOption=(select,value,text)=>{const o=el('option',text);o.value=value;select.append(o);};
     for(const [g,items] of groups)addOption(groupSelect,g,items.map(v=>v.id).join(' / '));
-    let fields=[],initial,source,approved,preview=null;
+    let fields=[],initial,source,approved,preview=null,busy=false,done=false;
     const clear=()=>{preview=null;result.replaceChildren();apply.disabled=true;};
     function showFields(){
       clear();area.replaceChildren();fields=[];const members=groups.get(groupSelect.value), v=members.find(x=>String(x.id)===sourceSelect.value);
@@ -48,21 +49,33 @@
       const list=el('ul');plan.resumo.forEach(s=>list.append(el('li',s)));result.append(list);apply.disabled=false;
     }catch(e){clear();result.append(el('p',e.message));}});
     const apply=button('Salvar correção conferida',async()=>{
+      if(busy||done)return;
+      let started=false,locked=false,attempted=false,inputs=[];
       try{
         const plan=makePlan();if(!preview || JSON.stringify(plan)!==preview)throw Error('Os dados mudaram. Gere uma nova prévia.');
-        apply.disabled=true;review.disabled=true;
-        await executarComOperacaoConjunta('parcela',async()=>{
-          const current=makePlan();if(JSON.stringify(current)!==preview)throw Error('Os dados mudaram. Gere uma nova prévia.');
-          save('vendas',current.vendas);save('entradas',current.entradas);
-          await OticaOperacao.finish('', 'conciliacao');
-          dlg.close();renderContasCrediario();if(typeof renderFinanceiro==='function')renderFinanceiro();
-          if(typeof renderPainelFinanceiroAdmin==='function')renderPainelFinanceiroAdmin();
-          showToast('Conciliação salva e confirmada.','success');
-        });
-      }catch(e){result.append(el('p',e.message));}finally{apply.disabled=!preview;review.disabled=false;}
+        if(window._operacaoConjuntaEmAndamento)throw Error('Há outra operação em andamento.');
+        window._operacaoConjuntaEmAndamento=true;locked=true;busy=true;apply.disabled=true;review.disabled=true;
+        inputs=Array.from(dlg.querySelectorAll('input, select')).map(n=>[n,n.disabled]);inputs.forEach(([n])=>n.disabled=true);
+        status.textContent='Aguardando confirmação da gravação…';status.style.color='#184a74';
+        const previous=await OticaOperacao.recover();
+        if(previous){done=true;status.textContent='Uma operação anterior foi confirmada. Feche esta janela e confira os registros antes de continuar.';return;}
+        const current=makePlan();if(JSON.stringify(current)!==preview)throw Error('Os dados mudaram. Gere uma nova prévia.');
+        OticaOperacao.start('');started=true;
+        save('vendas',current.vendas);save('entradas',current.entradas);
+        attempted=true;await OticaOperacao.finish('', 'conciliacao');done=true;
+        status.style.color='#17613d';status.textContent='Correção salva e confirmada na nuvem. Confira as parcelas e o financeiro.';
+        try{renderContasCrediario();if(typeof renderFinanceiro==='function')renderFinanceiro();if(typeof renderPainelFinanceiroAdmin==='function')renderPainelFinanceiroAdmin();}catch(e){console.warn('Atualização da tela:',e);}
+      }catch(e){
+        if(attempted)done=true;
+        status.style.color='#9b2424';status.textContent='Não foi possível confirmar a correção. '+(e.message||'Confira a conexão.')+' Não repita antes de conferir o resultado.';
+      }finally{
+        if(started)OticaOperacao.cancel();if(locked)window._operacaoConjuntaEmAndamento=false;
+        inputs.forEach(([n,disabled])=>n.disabled=disabled);busy=false;apply.disabled=done||!preview;review.disabled=done;
+      }
     });apply.disabled=true;
     dlg.addEventListener('input',clear);groupSelect.onchange=selectGroup;sourceSelect.onchange=showFields;
-    dlg.append(title,note,label('Grupo',groupSelect),label('Referência dos vencimentos',sourceSelect),area,review,result,apply,
-      button('Fechar',()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);selectGroup();dlg.showModal();
+    dlg.append(title,note,label('Grupo',groupSelect),label('Referência dos vencimentos',sourceSelect),area,review,result,status,apply,
+      button('Fechar',()=>{if(!busy)dlg.close();}));dlg.onclose=()=>dlg.remove();document.body.append(dlg);selectGroup();dlg.showModal();
+    dlg.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
   };
 })();
